@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "plugins": [
     {
       "id": "mirasim",
@@ -16,6 +16,53 @@
         "OAuth",
         "Mirasim"
       ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/baize7815/cpa-plugin-mirasim-oauth/releases/download/v0.1.3/mirasim_0.1.3_darwin_amd64.zip",
+            "sha256": "f5321331db7dbe00038d2c4180b61d5285e78356109b3171247b06735f5e29a9",
+            "size": 3015814
+          },
+          {
+            "goos": "darwin",
+            "goarch": "arm64",
+            "url": "https://github.com/baize7815/cpa-plugin-mirasim-oauth/releases/download/v0.1.3/mirasim_0.1.3_darwin_arm64.zip",
+            "sha256": "6ced5046cdaefb826ff661e6bc60b7f1e3abe2794dbac632b5aa73699668fc41",
+            "size": 2757476
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/baize7815/cpa-plugin-mirasim-oauth/releases/download/v0.1.3/mirasim_0.1.3_linux_amd64.zip",
+            "sha256": "f24a711bdca35231b9eac538bdad416d3f260c0a8673c7396c4bacb302c483a0",
+            "size": 3166063
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/baize7815/cpa-plugin-mirasim-oauth/releases/download/v0.1.3/mirasim_0.1.3_linux_arm64.zip",
+            "sha256": "441807998c29b4781308804e046e2bda0e61ece8b66f8815c0a5205f4fdb4548",
+            "size": 2851881
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/baize7815/cpa-plugin-mirasim-oauth/releases/download/v0.1.3/mirasim_0.1.3_windows_amd64.zip",
+            "sha256": "4f9bd9570bafb87270067e1d691e6187da3374749e74c13cd9e9da27aba80929",
+            "size": 3094304
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/baize7815/cpa-plugin-mirasim-oauth/releases/download/v0.1.3/mirasim_0.1.3_windows_arm64.zip",
+            "sha256": "8c2063a3cf1872c6f7979ed2b73b598776216dc5052d2ee791f594723cefd1d7",
+            "size": 2731857
+          }
+        ]
+      },
       "locales": {
         "zh-CN": {
           "name": "Mirasim OAuth",
