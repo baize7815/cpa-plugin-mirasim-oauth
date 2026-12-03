@@ -69,7 +69,6 @@ git push origin v0.1.0
   "repository": "https://github.com/baize7815/cpa-plugin-mirasim-oauth",
   "logo": "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png",
   "license": "MIT",
-  "auth_required": true,
   "tags": ["oauth", "mirasim", "claude", "gpt", "gemini", "quota"],
   "locales": {
     "zh-CN": {

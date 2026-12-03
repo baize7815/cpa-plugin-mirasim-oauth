@@ -11,7 +11,6 @@
       "logo": "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png",
       "homepage": "https://github.com/baize7815/cpa-plugin-mirasim-oauth",
       "license": "MIT",
-      "auth_required": true,
       "tags": [
         "Provider",
         "OAuth",
