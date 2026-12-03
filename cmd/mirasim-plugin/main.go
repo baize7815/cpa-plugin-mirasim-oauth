@@ -30,9 +30,15 @@ typedef struct {
 	cliproxy_plugin_shutdown_fn shutdown;
 } cliproxy_plugin_api;
 
-extern int cliproxyPluginCall(char*, uint8_t*, size_t, cliproxy_buffer*);
-extern void cliproxyPluginFree(void*, size_t);
-extern void cliproxyPluginShutdown(void);
+#ifdef _WIN32
+#define CPA_EXPORT __declspec(dllexport)
+#else
+#define CPA_EXPORT
+#endif
+
+extern CPA_EXPORT int cliproxyPluginCall(char*, uint8_t*, size_t, cliproxy_buffer*);
+extern CPA_EXPORT void cliproxyPluginFree(void*, size_t);
+extern CPA_EXPORT void cliproxyPluginShutdown(void);
 
 static int invoke_host_call(const cliproxy_host_api* host, const char* method, const uint8_t* req, size_t req_len, cliproxy_buffer* resp) {
 	if (host == NULL || host->call == NULL) {
