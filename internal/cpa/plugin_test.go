@@ -220,3 +220,52 @@ func TestLimitsNumericResetAtAndHostAuthList(t *testing.T) {
 		t.Fatalf("unexpected listStoredCredentials result: %+v", docs)
 	}
 }
+
+func TestLiveCatalogMergeAndCleanModelName(t *testing.T) {
+	catalog := []remoteCatalogItem{
+		{ID: "claude-sonnet-5-5", MaxInputTokens: 1000000},
+		{ID: "claude-sonnet-5", MaxInputTokens: 1000000},
+		{ID: "gpt-6-sol", MaxInputTokens: 872000},
+		{ID: "gpt-6-sol-paid", MaxInputTokens: 872000},
+		{ID: "kimi-code/k3", MaxInputTokens: 1048576},
+	}
+	roster := &rosterResponse{
+		Version:   "1",
+		Withdrawn: []string{"claude-sonnet-5"},
+		Models: map[string]rosterSpecJSON{
+			"claude-sonnet-5-5": {Label: "Claude Sonnet 5.5", MaxOutput: 128000, Effort: []string{"low", "medium", "high", "max"}},
+		},
+	}
+	defs := mergeCatalogAndRoster(catalog, roster)
+	if len(defs) != 3 {
+		t.Fatalf("expected 3 active models (withdrawn claude-sonnet-5 & -paid excluded), got %d: %+v", len(defs), defs)
+	}
+	if defs[0].ID != "claude-sonnet-5-5" || defs[1].ID != "gpt-6-sol" || defs[2].ID != "kimi-code/k3" {
+		t.Fatalf("unexpected merged model IDs: %+v", defs)
+	}
+
+	if got := CleanModelName("mirasim/kimi-code/k3", "mirasim"); got != "kimi-code/k3" {
+		t.Fatalf("CleanModelName(mirasim/kimi-code/k3) = %q, want kimi-code/k3", got)
+	}
+	if got := CleanModelName("mirasim/kimi-k3", "mirasim"); got != "kimi-code/k3" {
+		t.Fatalf("CleanModelName(mirasim/kimi-k3) = %q, want kimi-code/k3", got)
+	}
+	if got := CleanModelName("mirasim/claude-opus-5-5[1m](high)", "mirasim"); got != "claude-opus-5-5" {
+		t.Fatalf("CleanModelName(claude-opus-5-5[1m](high)) = %q, want claude-opus-5-5", got)
+	}
+
+	// Ensure PascalCase StorageJSON in pluginapi.AuthModelRequest is properly decoded without network calls.
+	authReqBytes, _ := json.Marshal(pluginapi.AuthModelRequest{
+		AuthID:      "mirasim-demo",
+		StorageJSON: []byte(`{"type":"mirasim","account_id":"mirasim-demo","token":"tok_offline"}`),
+	})
+	var decodedReq pluginapi.AuthModelRequest
+	if err := json.Unmarshal(authReqBytes, &decodedReq); err != nil || len(decodedReq.StorageJSON) == 0 {
+		t.Fatalf("AuthModelRequest StorageJSON failed to decode: %v", err)
+	}
+	for _, m := range StaticModels("mirasim") {
+		if strings.HasSuffix(m.ID, "/claude-sonnet-5") {
+			t.Fatalf("withdrawn claude-sonnet-5 must not appear in fallback models: %+v", m)
+		}
+	}
+}

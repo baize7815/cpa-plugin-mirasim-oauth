@@ -114,11 +114,23 @@ func buildAnthropicRequest(cleanModel string, rawPayload []byte, stream bool) ([
 			out["tool_choice"] = tc
 		}
 	}
-	if temp, ok := asFloat(in["temperature"]); ok {
-		out["temperature"] = temp
-	}
-	if topP, ok := asFloat(in["top_p"]); ok {
-		out["top_p"] = topP
+	if effort, _ := in["reasoning_effort"].(string); strings.TrimSpace(effort) != "" {
+		eff := strings.ToLower(strings.TrimSpace(effort))
+		if eff == "ultra" {
+			eff = "max"
+		}
+		lowModel := strings.ToLower(cleanModel)
+		if !strings.HasPrefix(lowModel, "gemini-") && (eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" || eff == "max") {
+			out["thinking"] = map[string]any{"type": "adaptive"}
+			out["output_config"] = map[string]any{"effort": eff}
+		}
+	} else {
+		if temp, ok := asFloat(in["temperature"]); ok {
+			out["temperature"] = temp
+		}
+		if topP, ok := asFloat(in["top_p"]); ok {
+			out["top_p"] = topP
+		}
 	}
 	if stops := extractStopSlice(in["stop"]); len(stops) > 0 {
 		out["stop_sequences"] = stops
@@ -590,8 +602,12 @@ func buildResponsesRequest(cleanModel string, rawPayload []byte, stream bool) ([
 		}
 	}
 	if effort, _ := in["reasoning_effort"].(string); strings.TrimSpace(effort) != "" {
+		eff := strings.ToLower(strings.TrimSpace(effort))
+		if eff == "ultra" {
+			eff = "max"
+		}
 		out["reasoning"] = map[string]any{
-			"effort":  strings.ToLower(strings.TrimSpace(effort)),
+			"effort":  eff,
 			"summary": "auto",
 		}
 	}

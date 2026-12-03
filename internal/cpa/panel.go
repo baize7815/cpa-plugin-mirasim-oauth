@@ -215,6 +215,7 @@ func (p *Plugin) handlePanelState(hostCallbackID string) (any, error) {
 	cfg := p.Config()
 	docs := p.listStoredCredentials(hostCallbackID)
 	accounts := make([]accountPanelItem, 0, len(docs))
+	var firstActiveCred *credential
 
 	for _, doc := range docs {
 		rawDoc, _ := json.Marshal(doc)
@@ -236,6 +237,9 @@ func (p *Plugin) handlePanelState(hostCallbackID string) (any, error) {
 			item.Error = err.Error()
 			accounts = append(accounts, item)
 			continue
+		}
+		if firstActiveCred == nil {
+			firstActiveCred = cred
 		}
 		if item.DeviceID == "" && cred.device != nil {
 			item.DeviceID = cred.device.DeviceID
@@ -260,7 +264,11 @@ func (p *Plugin) handlePanelState(hostCallbackID string) (any, error) {
 	}
 
 	prefix := strings.Trim(strings.TrimSpace(cfg.ModelPrefix), "/")
-	models := StaticModels(prefix)
+	defs := defaultModelDefs
+	if firstActiveCred != nil {
+		defs = fetchDynamicModelDefs(firstActiveCred, cfg.ClientVersion)
+	}
+	models := buildModelInfos(defs, prefix)
 	modelIDs := make([]string, 0, len(models))
 	for _, m := range models {
 		modelIDs = append(modelIDs, m.ID)

@@ -13,7 +13,7 @@ import (
 
 const (
 	ProviderID     = "mirasim"
-	Version        = "0.1.1"
+	Version        = "0.1.2"
 	DefaultLogoURL = "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png"
 )
 
@@ -181,7 +181,7 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 			ModelProvider:         true,
 			AuthProvider:          true,
 			Executor:              true,
-			ExecutorModelScope:    pluginapi.ExecutorModelScopeBoth,
+			ExecutorModelScope:    pluginapi.ExecutorModelScopeOAuth,
 			ExecutorInputFormats:  []string{"chat-completions"},
 			ExecutorOutputFormats: []string{"chat-completions"},
 			QuotaProvider:         true,
@@ -191,22 +191,28 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 }
 
 func (p *Plugin) handleModelStatic(_ []byte) (any, error) {
-	prefix := strings.Trim(strings.TrimSpace(p.Config().ModelPrefix), "/")
-	return pluginapi.ModelResponse{Provider: ProviderID, Models: StaticModels(prefix)}, nil
+	// Every Mirasim model requires an authenticated OAuth account; keep StaticModels empty
+	// under ExecutorModelScopeOAuth so CPA only registers models actually served to each account.
+	return pluginapi.ModelResponse{Provider: ProviderID}, nil
 }
 
 func (p *Plugin) handleModelForAuth(raw []byte) (any, error) {
 	cfg := p.Config()
 	prefix := strings.Trim(strings.TrimSpace(cfg.ModelPrefix), "/")
-	var req struct {
+	var req pluginapi.AuthModelRequest
+	var snakeReq struct {
 		StorageJSON []byte `json:"storage_json"`
 	}
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &req)
+		if len(req.StorageJSON) == 0 {
+			_ = json.Unmarshal(raw, &snakeReq)
+			req.StorageJSON = snakeReq.StorageJSON
+		}
 	}
 	cred, err := credentialFromStorage(req.StorageJSON, cfg)
 	if err != nil {
-		return pluginapi.ModelResponse{Provider: ProviderID, Models: StaticModels(prefix)}, nil
+		return pluginapi.ModelResponse{Provider: ProviderID, Models: buildModelInfos(defaultModelDefs, prefix)}, nil
 	}
 	defs := fetchDynamicModelDefs(cred, cfg.ClientVersion)
 	return pluginapi.ModelResponse{Provider: ProviderID, Models: buildModelInfos(defs, prefix)}, nil

@@ -107,10 +107,9 @@ func (p *Plugin) doRelayCall(cleanModel string, chatPayload []byte, wantStream b
 		if errTicket != nil {
 			return "", nil, pluginabi.NewError("auth_error", "Mirasim 设备票据获取失败: "+errTicket.Error(), http.StatusUnauthorized)
 		}
-		agent := "claude"
+		agent := agentForModel(cleanModel)
 		ua := "claude-cli/2.1.76 (external, cli)"
 		if wire == "responses" {
-			agent = "codex"
 			ua = "codex_cli_rs/0.114.0"
 		}
 		sigHeaders, errSig := signAndSealModelHeaders(ticket.Device, http.MethodPost, upstreamPath, ticket.Token, cfg.ClientVersion, ticket.SessionID, agent, upstreamBody)
