@@ -71,7 +71,7 @@ func TestAnthropicAndResponsesBridge(t *testing.T) {
 		"tools":[{"type":"function","function":{"name":"lookup","description":"search","parameters":{"type":"object"}}}]
 	}`)
 
-	anthBytes, err := buildAnthropicRequest("claude-sonnet-5", chatReq, true)
+	anthBytes, err := buildAnthropicRequest("claude-sonnet-5-5", chatReq, true, strings.Repeat("a", 64), "11111111-2222-4333-8444-555555555555")
 	if err != nil {
 		t.Fatalf("buildAnthropicRequest: %v", err)
 	}
@@ -79,8 +79,14 @@ func TestAnthropicAndResponsesBridge(t *testing.T) {
 	if err := json.Unmarshal(anthBytes, &anthDoc); err != nil {
 		t.Fatalf("unmarshal anthropic req: %v", err)
 	}
-	if anthDoc["model"] != "claude-sonnet-5" || anthDoc["stream"] != true {
+	if anthDoc["model"] != "claude-sonnet-5-5" || anthDoc["stream"] != true {
 		t.Fatalf("unexpected anthropic doc: %s", string(anthBytes))
+	}
+	if _, hasTemp := anthDoc["temperature"]; hasTemp {
+		t.Fatalf("claude family must omit temperature: %s", string(anthBytes))
+	}
+	if gotFP := computeClaudeBillingFingerprint("Reply with OK.", "2.1.292"); gotFP != "61d" {
+		t.Fatalf("computeClaudeBillingFingerprint = %q, want 61d", gotFP)
 	}
 
 	respBytes, err := buildResponsesRequest("gpt-6-astra", chatReq, true)

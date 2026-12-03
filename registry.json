@@ -6,7 +6,7 @@
       "name": "Mirasim OAuth",
       "description": "Connect Mirasim personal quota and multi-account pool to CLIProxyAPI through the native plugin ABI, with Ed25519 device signing, dynamic model roster, and quota monitoring.",
       "author": "baize7815",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "repository": "https://github.com/baize7815/cpa-plugin-mirasim-oauth",
       "logo": "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png",
       "homepage": "https://github.com/baize7815/cpa-plugin-mirasim-oauth",

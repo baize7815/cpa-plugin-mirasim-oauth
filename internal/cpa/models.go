@@ -381,7 +381,7 @@ func agentForModel(cleanModel string) string {
 	case strings.HasPrefix(low, "kimi-"):
 		return "kimi"
 	case strings.HasPrefix(low, "gemini-"):
-		return "gemini"
+		return "pi"
 	default:
 		return "claude"
 	}

@@ -13,7 +13,7 @@ import (
 
 const (
 	ProviderID     = "mirasim"
-	Version        = "0.1.2"
+	Version        = "0.1.3"
 	DefaultLogoURL = "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png"
 )
 

@@ -68,7 +68,7 @@ func newUpstreamABIError(status int, hdr http.Header, body []byte) *pluginabi.Er
 	}
 }
 
-func (p *Plugin) doRelayCall(cleanModel string, chatPayload []byte, wantStream bool, storageJSON []byte) (wire string, resp *http.Response, err error) {
+func (p *Plugin) doRelayCall(rawModel, cleanModel string, chatPayload []byte, wantStream bool, storageJSON []byte) (wire string, resp *http.Response, err error) {
 	cfg := p.Config()
 	if cleanModel == "" {
 		return "", nil, pluginabi.NewError("invalid_request", "missing model name", http.StatusBadRequest)
@@ -77,42 +77,52 @@ func (p *Plugin) doRelayCall(cleanModel string, chatPayload []byte, wantStream b
 		return "", nil, pluginabi.NewError("invalid_request", "empty request payload", http.StatusBadRequest)
 	}
 
-	wire = wireProtocolForModel(cleanModel)
-	var (
-		upstreamPath string
-		upstreamBody []byte
-		upstreamSSE  bool
-	)
-	if wire == "responses" {
-		// Mirasim relay always streams /v1/responses even when caller wants non-stream.
-		upstreamPath = "/v1/responses"
-		upstreamSSE = true
-		upstreamBody, err = buildResponsesRequest(cleanModel, chatPayload, true)
-	} else {
-		upstreamPath = "/v1/messages"
-		upstreamSSE = wantStream
-		upstreamBody, err = buildAnthropicRequest(cleanModel, chatPayload, wantStream)
-	}
-	if err != nil {
-		return "", nil, pluginabi.NewError("invalid_request", "转换请求载荷失败: "+err.Error(), http.StatusBadRequest)
-	}
-
 	cred, err := credentialFromStorage(storageJSON, cfg)
 	if err != nil {
 		return "", nil, pluginabi.NewError("auth_error", "Mirasim 凭据不可用: "+err.Error(), http.StatusUnauthorized)
 	}
+
+	wire = wireProtocolForModel(cleanModel)
+	isClaudeFamily := strings.HasPrefix(strings.ToLower(cleanModel), "claude-")
+	longContext := isClaudeFamily && strings.Contains(strings.ToLower(rawModel), "[1m]")
 
 	for attempt := 0; attempt < 2; attempt++ {
 		ticket, errTicket := ensureRelayTicket(cred, cfg.ClientVersion)
 		if errTicket != nil {
 			return "", nil, pluginabi.NewError("auth_error", "Mirasim 设备票据获取失败: "+errTicket.Error(), http.StatusUnauthorized)
 		}
-		agent := agentForModel(cleanModel)
-		ua := "claude-cli/2.1.76 (external, cli)"
-		if wire == "responses" {
-			ua = "codex_cli_rs/0.114.0"
+
+		sessionUUID := strings.TrimPrefix(ticket.SessionID, "mirasim_")
+		if sessionUUID == "" {
+			sessionUUID = newUUID()
 		}
-		sigHeaders, errSig := signAndSealModelHeaders(ticket.Device, http.MethodPost, upstreamPath, ticket.Token, cfg.ClientVersion, ticket.SessionID, agent, upstreamBody)
+		deviceHex := sha256Hex([]byte(ticket.Device.DeviceID))
+
+		var (
+			upstreamPath  string
+			upstreamQuery string
+			upstreamBody  []byte
+			upstreamSSE   bool
+		)
+		if wire == "responses" {
+			// Mirasim relay always streams /v1/responses even when caller wants non-stream.
+			upstreamPath = "/v1/responses"
+			upstreamSSE = true
+			upstreamBody, err = buildResponsesRequest(cleanModel, chatPayload, true)
+		} else {
+			upstreamPath = "/v1/messages"
+			if isClaudeFamily {
+				upstreamQuery = "?beta=true"
+			}
+			upstreamSSE = wantStream
+			upstreamBody, err = buildAnthropicRequest(cleanModel, chatPayload, wantStream, deviceHex, sessionUUID)
+		}
+		if err != nil {
+			return "", nil, pluginabi.NewError("invalid_request", "转换请求载荷失败: "+err.Error(), http.StatusBadRequest)
+		}
+
+		agent := agentForModel(cleanModel)
+		sigHeaders, errSig := signAndSealModelHeaders(ticket.Device, http.MethodPost, upstreamPath, ticket.Token, cfg.ClientVersion, "mirasim_"+sessionUUID, agent, upstreamBody)
 		if errSig != nil {
 			return "", nil, pluginabi.NewError("sign_error", "Mirasim 请求签名失败: "+errSig.Error(), http.StatusInternalServerError)
 		}
@@ -121,16 +131,36 @@ func (p *Plugin) doRelayCall(cleanModel string, chatPayload []byte, wantStream b
 		if upstreamSSE {
 			client = streamClient
 		}
-		req, errReq := http.NewRequestWithContext(p.ctx, http.MethodPost, cred.relayBaseURL+upstreamPath, bytes.NewReader(upstreamBody))
+		req, errReq := http.NewRequestWithContext(p.ctx, http.MethodPost, cred.relayBaseURL+upstreamPath+upstreamQuery, bytes.NewReader(upstreamBody))
 		if errReq != nil {
 			return "", nil, errReq
 		}
 		req.Header.Set("Authorization", "Bearer "+ticket.Token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept-Encoding", "identity")
-		req.Header.Set("User-Agent", ua)
-		if wire == "anthropic" {
-			req.Header.Set("anthropic-version", "2023-06-01")
+		if wire == "responses" {
+			req.Header.Set("User-Agent", "codex_cli_rs/0.114.0")
+		} else if isClaudeFamily {
+			betas := claudeDefaultBetas
+			if longContext {
+				betas += ",context-1m-2025-08-07"
+			}
+			req.Header.Set("User-Agent", "claude-cli/"+claudeSDKVersion+" (external, sdk-cli)")
+			req.Header.Set("X-App", "cli")
+			req.Header.Set("X-Claude-Code-Session-Id", sessionUUID)
+			req.Header.Set("Anthropic-Version", "2023-06-01")
+			req.Header.Set("Anthropic-Beta", betas)
+			req.Header.Set("Anthropic-Dangerous-Direct-Browser-Access", "true")
+			req.Header.Set("X-Stainless-Lang", "js")
+			req.Header.Set("X-Stainless-Package-Version", "0.128.0")
+			req.Header.Set("X-Stainless-Retry-Count", "0")
+			req.Header.Set("X-Stainless-Runtime", "node")
+			req.Header.Set("X-Stainless-Runtime-Version", "v26.3.0")
+			req.Header.Set("X-Stainless-OS", "MacOS")
+			req.Header.Set("X-Stainless-Arch", "arm64")
+		} else {
+			req.Header.Set("User-Agent", hostUserAgent(cfg.ClientVersion))
+			req.Header.Set("Anthropic-Version", "2023-06-01")
 		}
 		if upstreamSSE {
 			req.Header.Set("Accept", "text/event-stream")
@@ -173,7 +203,7 @@ func (p *Plugin) handleExecute(raw []byte) (any, error) {
 		payload = req.OriginalRequest
 	}
 	cleanModel := CleanModelName(req.Model, p.Config().ModelPrefix)
-	wire, resp, err := p.doRelayCall(cleanModel, payload, false, req.StorageJSON)
+	wire, resp, err := p.doRelayCall(req.Model, cleanModel, payload, false, req.StorageJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +245,7 @@ func (p *Plugin) handleExecuteStream(raw []byte) (any, error) {
 		payload = req.OriginalRequest
 	}
 	cleanModel := CleanModelName(req.Model, p.Config().ModelPrefix)
-	wire, resp, err := p.doRelayCall(cleanModel, payload, true, req.StorageJSON)
+	wire, resp, err := p.doRelayCall(req.Model, cleanModel, payload, true, req.StorageJSON)
 	if err != nil {
 		return nil, err
 	}

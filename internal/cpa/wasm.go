@@ -243,7 +243,7 @@ func sealMirasimWithKeys(recipientPub32, ephPriv32, nonce12, plaintext, aad []by
 // x-mirasim-* metadata (except x-mirasim-client) into x-mirasim-enc as required by signed sessions.
 func signAndSealModelHeaders(dev *deviceIdentity, method, path, credential, clientVersion, sessionID, agent string, body []byte) (map[string]string, error) {
 	if sessionID == "" {
-		sessionID = newUUID()
+		sessionID = "mirasim_" + newUUID()
 	}
 	if agent == "" {
 		agent = "claude"
@@ -252,8 +252,6 @@ func signAndSealModelHeaders(dev *deviceIdentity, method, path, credential, clie
 		"x-mirasim-session": sessionID,
 		"x-mirasim-agent":   agent,
 		"x-mirasim-call":    newUUID(),
-		"x-mirasim-locale":  "zh-CN",
-		"x-mirasim-collect": "off",
 	}
 	sigHeaders, err := signRelayHeaders(dev, method, path, credential, clientVersion, meta, body)
 	if err != nil {

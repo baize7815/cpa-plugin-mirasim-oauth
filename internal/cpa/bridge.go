@@ -2,11 +2,35 @@ package cpa
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf16"
 )
+
+const (
+	claudeSDKVersion      = "2.1.292"
+	claudeSDKIdentity     = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+	claudeFingerprintSalt = "59cf53e54c78"
+	claudeDefaultBetas    = "interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,effort-2025-11-24,claude-code-20250219"
+)
+
+func computeClaudeBillingFingerprint(messageText, version string) string {
+	units := utf16.Encode([]rune(messageText))
+	var sampled [3]uint16
+	for i, idx := range [...]int{4, 7, 20} {
+		sampled[i] = '0'
+		if idx < len(units) {
+			sampled[i] = units[idx]
+		}
+	}
+	input := claudeFingerprintSalt + string(utf16.Decode(sampled[:])) + version
+	sum := sha256.Sum256([]byte(input))
+	return hex.EncodeToString(sum[:])[:3]
+}
 
 type sseChunkTranslator interface {
 	Push(ev map[string]any) []map[string]any
@@ -15,7 +39,7 @@ type sseChunkTranslator interface {
 
 // -------------------- Chat Completions -> Anthropic /v1/messages --------------------
 
-func buildAnthropicRequest(cleanModel string, rawPayload []byte, stream bool) ([]byte, error) {
+func buildAnthropicRequest(cleanModel string, rawPayload []byte, stream bool, deviceHex, sessionUUID string) ([]byte, error) {
 	var in map[string]any
 	if err := json.Unmarshal(rawPayload, &in); err != nil {
 		return nil, err
@@ -92,11 +116,47 @@ func buildAnthropicRequest(cleanModel string, rawPayload []byte, stream bool) ([
 		}
 	}
 
-	maxTokens := 8192
+	maxTokens := 32000
 	if v, ok := asInt(in["max_tokens"]); ok && v > 0 {
 		maxTokens = v
 	} else if v, ok := asInt(in["max_completion_tokens"]); ok && v > 0 {
 		maxTokens = v
+	}
+
+	isClaudeFamily := strings.HasPrefix(strings.ToLower(strings.TrimSpace(cleanModel)), "claude-")
+
+	if isClaudeFamily {
+		hasBilling := len(sysBlocks) > 0 && strings.HasPrefix(fmt.Sprint(sysBlocks[0]["text"]), "x-anthropic-billing-header:")
+		if !hasBilling {
+			firstUserText := ""
+			for _, msg := range outMsgs {
+				if msg.Role != "user" {
+					continue
+				}
+				for _, blk := range msg.Content {
+					if blk["type"] == "text" {
+						if t, _ := blk["text"].(string); t != "" && !strings.Contains(t, "<system-reminder>") {
+							firstUserText = t
+							break
+						}
+					}
+				}
+				if firstUserText != "" {
+					break
+				}
+			}
+			fp := computeClaudeBillingFingerprint(firstUserText, claudeSDKVersion)
+			billingBlock := map[string]any{
+				"type": "text",
+				"text": "x-anthropic-billing-header: cc_version=" + claudeSDKVersion + "." + fp + "; cc_entrypoint=sdk-cli;",
+			}
+			identityBlock := map[string]any{
+				"type":          "text",
+				"text":          claudeSDKIdentity,
+				"cache_control": map[string]string{"type": "ephemeral"},
+			}
+			sysBlocks = append([]map[string]any{billingBlock, identityBlock}, sysBlocks...)
+		}
 	}
 
 	out := map[string]any{
@@ -108,11 +168,22 @@ func buildAnthropicRequest(cleanModel string, rawPayload []byte, stream bool) ([
 	if len(sysBlocks) > 0 {
 		out["system"] = sysBlocks
 	}
-	if tools := toAnthropicTools(in["tools"]); len(tools) > 0 {
+	tools := toAnthropicTools(in["tools"])
+	if len(tools) > 0 {
 		out["tools"] = tools
 		if tc := toAnthropicToolChoice(in["tool_choice"]); tc != nil {
 			out["tool_choice"] = tc
 		}
+	} else if isClaudeFamily {
+		out["tools"] = []any{}
+	}
+	if isClaudeFamily && deviceHex != "" && sessionUUID != "" {
+		uidBytes, _ := json.Marshal(map[string]string{
+			"device_id":    deviceHex,
+			"account_uuid": "",
+			"session_id":   sessionUUID,
+		})
+		out["metadata"] = map[string]any{"user_id": string(uidBytes)}
 	}
 	if effort, _ := in["reasoning_effort"].(string); strings.TrimSpace(effort) != "" {
 		eff := strings.ToLower(strings.TrimSpace(effort))
@@ -120,10 +191,17 @@ func buildAnthropicRequest(cleanModel string, rawPayload []byte, stream bool) ([
 			eff = "max"
 		}
 		lowModel := strings.ToLower(cleanModel)
-		if !strings.HasPrefix(lowModel, "gemini-") && (eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" || eff == "max") {
+		if eff == "none" || eff == "off" {
+			out["thinking"] = map[string]any{"type": "disabled"}
+		} else if !strings.HasPrefix(lowModel, "gemini-") && (eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" || eff == "max") {
 			out["thinking"] = map[string]any{"type": "adaptive"}
 			out["output_config"] = map[string]any{"effort": eff}
 		}
+	} else if isClaudeFamily {
+		if maxTokens <= 1024 {
+			out["thinking"] = map[string]any{"type": "disabled"}
+		}
+		// Claude 4.6+ / 5.x models on Mirasim reject temperature; omit temperature/top_p for Claude family.
 	} else {
 		if temp, ok := asFloat(in["temperature"]); ok {
 			out["temperature"] = temp
@@ -587,13 +665,11 @@ func buildResponsesRequest(cleanModel string, rawPayload []byte, stream bool) ([
 	}
 
 	out := map[string]any{
-		"model":  cleanModel,
-		"input":  inputItems,
-		"store":  false,
-		"stream": stream,
-	}
-	if len(instructions) > 0 {
-		out["instructions"] = strings.Join(instructions, "\n\n")
+		"model":        cleanModel,
+		"instructions": strings.Join(instructions, "\n\n"),
+		"input":        inputItems,
+		"store":        false,
+		"stream":       stream,
 	}
 	if tools := toResponsesTools(in["tools"]); len(tools) > 0 {
 		out["tools"] = tools
@@ -611,17 +687,17 @@ func buildResponsesRequest(cleanModel string, rawPayload []byte, stream bool) ([
 			"summary": "auto",
 		}
 	}
-	// Mirasim's S_t omits max_output_tokens for gpt-* models.
+	// Mirasim's Codex Responses endpoint omits max_output_tokens/temperature/top_p for gpt-* models.
 	if !strings.HasPrefix(strings.ToLower(cleanModel), "gpt-") {
 		if maxTok, ok := asInt(in["max_tokens"]); ok && maxTok > 0 {
 			out["max_output_tokens"] = maxTok
 		}
-	}
-	if temp, ok := asFloat(in["temperature"]); ok {
-		out["temperature"] = temp
-	}
-	if topP, ok := asFloat(in["top_p"]); ok {
-		out["top_p"] = topP
+		if temp, ok := asFloat(in["temperature"]); ok {
+			out["temperature"] = temp
+		}
+		if topP, ok := asFloat(in["top_p"]); ok {
+			out["top_p"] = topP
+		}
 	}
 	return json.Marshal(out)
 }
