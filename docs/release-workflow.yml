@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  PLUGIN_ID: mirasim
+
+jobs:
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: darwin, goarch: amd64, os: macos-latest, ext: .dylib }
+          - { goos: darwin, goarch: arm64, os: macos-latest, ext: .dylib }
+          - { goos: linux, goarch: amd64, os: ubuntu-24.04, ext: .so }
+          - { goos: linux, goarch: arm64, os: ubuntu-24.04, ext: .so }
+          - { goos: windows, goarch: amd64, os: ubuntu-24.04, ext: .dll }
+          - { goos: windows, goarch: arm64, os: ubuntu-24.04, ext: .dll }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Install Linux toolchains
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 zip xz-utils
+
+      - name: Install llvm-mingw for windows/arm64
+        if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
+        run: |
+          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz
+          mkdir -p /opt/llvm-mingw
+          tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
+
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${RAW_TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Test native targets
+        if: (matrix.goos == 'darwin' && matrix.goarch == 'arm64') || (matrix.goos == 'linux' && matrix.goarch == 'amd64')
+        run: go test -v ./...
+
+      - name: Build dynamic library & package zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          LIB_NAME="${PLUGIN_ID}${{ matrix.ext }}"
+          ZIP_NAME="${PLUGIN_ID}_${{ steps.ver.outputs.version }}_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
+          export CGO_ENABLED=1 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }}
+          if [ "${{ matrix.goos }}" = "darwin" ]; then
+            export MACOSX_DEPLOYMENT_TARGET="13.0"
+            ARCH=${{ matrix.goarch == 'amd64' && 'x86_64' || 'arm64' }}
+            export CGO_CFLAGS="-O2 -mmacosx-version-min=13.0 -arch ${ARCH}"
+            export CGO_LDFLAGS="-mmacosx-version-min=13.0 -arch ${ARCH}"
+          elif [ "${{ matrix.goos }}" = "linux" ] && [ "${{ matrix.goarch }}" = "arm64" ]; then
+            export CC="aarch64-linux-gnu-gcc"
+          elif [ "${{ matrix.goos }}" = "windows" ] && [ "${{ matrix.goarch }}" = "amd64" ]; then
+            export CC="x86_64-w64-mingw32-gcc"
+          elif [ "${{ matrix.goos }}" = "windows" ] && [ "${{ matrix.goarch }}" = "arm64" ]; then
+            export CC="aarch64-w64-mingw32-gcc"
+          fi
+          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "out/${LIB_NAME}" ./cmd/mirasim-plugin
+          (cd out && zip -j "../${ZIP_NAME}" "${LIB_NAME}")
+          rm -f out/*.h
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: "mirasim_*_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums & release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd artifacts
+          sha256sum *.zip > checksums.txt
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          gh release create "$TAG" *.zip checksums.txt \
+            --title "$TAG - Mirasim OAuth" \
+            --notes "Mirasim native CLIProxyAPI plugin release (Linux / macOS / Windows, amd64 & arm64)." \
+            -R "${{ github.repository }}"

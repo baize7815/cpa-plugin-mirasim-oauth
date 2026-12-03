@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "mirasim",
+      "name": "Mirasim OAuth",
+      "description": "Connect Mirasim personal quota and multi-account pool to CLIProxyAPI through the native plugin ABI, with Ed25519 device signing, dynamic model roster, and quota monitoring.",
+      "author": "baize7815",
+      "version": "0.1.0",
+      "repository": "https://github.com/baize7815/cpa-plugin-mirasim-oauth",
+      "logo": "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png",
+      "homepage": "https://github.com/baize7815/cpa-plugin-mirasim-oauth",
+      "license": "MIT",
+      "auth_required": true,
+      "tags": [
+        "Provider",
+        "OAuth",
+        "Mirasim"
+      ],
+      "locales": {
+        "zh-CN": {
+          "name": "Mirasim OAuth",
+          "description": "通过原生插件 ABI 将 Mirasim 个人额度与多账号轮询池接入 CLIProxyAPI，支持云端网页回调登录、动态模型列表与多窗口额度监控。",
+          "tags": [
+            "提供商",
+            "OAuth",
+            "Mirasim"
+          ]
+        }
+      }
+    }
+  ]
+}
