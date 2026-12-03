@@ -93,6 +93,7 @@ func fetchDynamicModelDefs(cred *credential, clientVersion string) []modelDef {
 	}
 	req.Header.Set("Authorization", "Bearer "+ticket.Token)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", hostUserAgent(clientVersion))
 	for k, v := range sigHeaders {
 		req.Header.Set(k, v)
 	}

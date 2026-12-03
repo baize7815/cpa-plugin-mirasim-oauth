@@ -6,17 +6,60 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/baize7815/cpa-plugin-mirasim-oauth/internal/pluginapi"
 )
 
+// flexTimeStr unmarshals either Unix timestamp numbers (seconds/ms) or strings into RFC3339.
+type flexTimeStr string
+
+func (t *flexTimeStr) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" || raw == "null" {
+		*t = ""
+		return nil
+	}
+	if strings.HasPrefix(raw, `"`) {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		s = strings.TrimSpace(s)
+		if n, err := strconv.ParseFloat(s, 64); err == nil {
+			*t = flexTimeStr(unixToRFC3339(n))
+			return nil
+		}
+		*t = flexTimeStr(s)
+		return nil
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		*t = flexTimeStr(raw)
+		return nil
+	}
+	*t = flexTimeStr(unixToRFC3339(n))
+	return nil
+}
+
+func unixToRFC3339(n float64) string {
+	if n <= 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return ""
+	}
+	if n >= 1e11 {
+		return time.UnixMilli(int64(n)).UTC().Format(time.RFC3339)
+	}
+	return time.Unix(int64(n), 0).UTC().Format(time.RFC3339)
+}
+
 type limitWindow struct {
-	Name        string  `json:"name"`
-	Budget      float64 `json:"budget"`
-	Used        float64 `json:"used"`
-	ResetAt     string  `json:"reset_at"`
-	ModelScoped bool    `json:"model_scoped"`
+	Name        string      `json:"name"`
+	Budget      float64     `json:"budget"`
+	Used        float64     `json:"used"`
+	ResetAt     flexTimeStr `json:"reset_at"`
+	ModelScoped bool        `json:"model_scoped"`
 }
 
 type limitsResponse struct {
@@ -32,6 +75,7 @@ func fetchCreditsRemaining(cred *credential) (float64, bool) {
 	}
 	req.Header.Set("Authorization", "Bearer "+cred.token)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", hostUserAgent(defaultClientVer))
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return 0, false
@@ -70,6 +114,7 @@ func fetchLimits(cred *credential, clientVersion string) (*limitsResponse, error
 		req.Header.Set("Authorization", "Bearer "+ticket.Token)
 		req.Header.Set("x-mirasim-probe", "usage")
 		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", hostUserAgent(clientVersion))
 		for k, v := range sigHeaders {
 			req.Header.Set(k, v)
 		}
@@ -195,7 +240,7 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 		bucket := pluginapi.QuotaBucket{
 			Window:            name,
 			RemainingFraction: remFrac,
-			ResetTime:         strings.TrimSpace(w.ResetAt),
+			ResetTime:         strings.TrimSpace(string(w.ResetAt)),
 			Description:       desc,
 		}
 		if w.ModelScoped {

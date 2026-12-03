@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	ProviderID = "mirasim"
-	Version    = "0.1.0"
+	ProviderID     = "mirasim"
+	Version        = "0.1.1"
+	DefaultLogoURL = "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png"
 )
 
 type HostCallFunc func(method string, payload []byte) ([]byte, error)
@@ -108,13 +109,11 @@ func (p *Plugin) HandleMethod(method string, raw []byte) (any, error) {
 		sweepLogins()
 		return map[string]any{"shutdown": true}, nil
 	case pluginabi.MethodAuthIdentifier:
-		cfg := p.Config()
-		logoURL := strings.TrimRight(cfg.PublicBaseURL, "/") + "/v0/resource/plugins/" + ProviderID + "/icon.png"
 		return rpcIdentifierResponse{
 			Identifier:          ProviderID,
 			Identifiers:         []string{ProviderID},
 			CredentialProviders: []string{ProviderID},
-			Entries:             []pluginapi.AuthProviderEntry{{Identifier: ProviderID, Name: "Mirasim", Logo: logoURL}},
+			Entries:             []pluginapi.AuthProviderEntry{{Identifier: ProviderID, Name: "Mirasim", Logo: DefaultLogoURL}},
 		}, nil
 	case pluginabi.MethodAuthParse:
 		return p.handleAuthParse(raw)
@@ -170,7 +169,7 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 			Version:          Version,
 			Author:           "baize7815",
 			GitHubRepository: "https://github.com/baize7815/cpa-plugin-mirasim-oauth",
-			Logo:             "https://raw.githubusercontent.com/baize7815/cpa-plugin-mirasim-oauth/main/assets/icon.png",
+			Logo:             DefaultLogoURL,
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "model_prefix", Type: pluginapi.ConfigFieldTypeString, Default: "mirasim", Description: "模型名前缀（默认 mirasim，避免与内置 claude/gpt 渠道冲突）"},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Default: defaultClientVer, Description: "上报给 Mirasim Relay 的客户端版本号（x-mirasim-client）"},

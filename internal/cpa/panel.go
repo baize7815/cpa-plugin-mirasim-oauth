@@ -112,42 +112,66 @@ func (p *Plugin) listStoredCredentials(hostCallbackID string) []credentialFile {
 		listReq["host_callback_id"] = hostCallbackID
 	}
 	if rawResp, err := p.callHost(pluginabi.MethodHostAuthList, listReq); err == nil {
+		type hostAuthEntry struct {
+			AuthIndex string `json:"auth_index"`
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			FileName  string `json:"file_name"`
+			Path      string `json:"path"`
+			Provider  string `json:"provider"`
+			Type      string `json:"type"`
+			Disabled  bool   `json:"disabled"`
+		}
 		var env struct {
 			OK     bool `json:"ok"`
 			Result struct {
-				Auths []struct {
-					ID       string `json:"id"`
-					Provider string `json:"provider"`
-					FileName string `json:"file_name"`
-					Disabled bool   `json:"disabled"`
-				} `json:"auths"`
+				Files []hostAuthEntry `json:"files"`
+				Auths []hostAuthEntry `json:"auths"`
 			} `json:"result"`
 		}
 		if json.Unmarshal(rawResp, &env) == nil && env.OK {
-			for _, item := range env.Result.Auths {
-				if !strings.EqualFold(item.Provider, ProviderID) && !strings.HasPrefix(strings.ToLower(item.FileName), ProviderID+"-") {
+			entries := append(env.Result.Files, env.Result.Auths...)
+			for _, item := range entries {
+				fileName := firstNonEmpty(item.Name, item.FileName, filepath.Base(item.Path))
+				if !strings.EqualFold(item.Provider, ProviderID) &&
+					!strings.EqualFold(item.Type, ProviderID) &&
+					!strings.HasPrefix(strings.ToLower(fileName), ProviderID+"-") {
 					continue
 				}
-				getReq := map[string]any{"name": firstNonEmpty(item.FileName, item.ID)}
-				if hostCallbackID != "" {
-					getReq["host_callback_id"] = hostCallbackID
-				}
-				if rawGet, errGet := p.callHost(pluginabi.MethodHostAuthGet, getReq); errGet == nil {
-					var getEnv struct {
-						OK     bool `json:"ok"`
-						Result struct {
-							JSON json.RawMessage `json:"json"`
-						} `json:"result"`
+				var rawDoc json.RawMessage
+				if strings.TrimSpace(item.AuthIndex) != "" {
+					getReq := map[string]any{"auth_index": strings.TrimSpace(item.AuthIndex)}
+					if hostCallbackID != "" {
+						getReq["host_callback_id"] = hostCallbackID
 					}
-					if json.Unmarshal(rawGet, &getEnv) == nil && getEnv.OK && len(getEnv.Result.JSON) > 0 {
-						var doc credentialFile
-						if json.Unmarshal(getEnv.Result.JSON, &doc) == nil {
-							doc.Disabled = doc.Disabled || item.Disabled
-							key := firstNonEmpty(doc.AccountID, item.FileName, item.ID)
-							if !seen[key] {
-								seen[key] = true
-								out = append(out, doc)
-							}
+					if rawGet, errGet := p.callHost(pluginabi.MethodHostAuthGet, getReq); errGet == nil {
+						var getEnv struct {
+							OK     bool `json:"ok"`
+							Result struct {
+								JSON json.RawMessage `json:"json"`
+							} `json:"result"`
+						}
+						if json.Unmarshal(rawGet, &getEnv) == nil && getEnv.OK {
+							rawDoc = getEnv.Result.JSON
+						}
+					}
+				}
+				if len(rawDoc) == 0 && strings.TrimSpace(item.Path) != "" {
+					if b, errRead := os.ReadFile(item.Path); errRead == nil {
+						rawDoc = b
+					}
+				}
+				if len(rawDoc) > 0 {
+					var doc credentialFile
+					if json.Unmarshal(rawDoc, &doc) == nil {
+						doc.Disabled = doc.Disabled || item.Disabled
+						if doc.AccountID == "" && fileName != "" {
+							doc.AccountID = strings.TrimSuffix(fileName, ".json")
+						}
+						key := firstNonEmpty(doc.AccountID, fileName, item.AuthIndex, item.ID)
+						if !seen[key] {
+							seen[key] = true
+							out = append(out, doc)
 						}
 					}
 				}
@@ -407,7 +431,7 @@ button.primary{background:#2563eb;border-color:#3b82f6}
 
 <div id="authBox" class="card" style="display:none">
   <h2>输入 CPA 管理密钥</h2>
-  <div class="row"><input id="mgmtKey" style="flex:1" placeholder="粘贴 CLIProxyAPI management-key"><button class="primary" onclick="saveKey()">连接</button></div>
+  <div class="row"><input id="mgmtKey" type="password" autocomplete="current-password" style="flex:1" placeholder="输入 CLIProxyAPI management-key"><button type="button" onclick="toggleKeyVis(this)">显示</button><button class="primary" onclick="saveKey()">连接</button></div>
 </div>
 
 <div class="card">
@@ -441,16 +465,35 @@ button.primary{background:#2563eb;border-color:#3b82f6}
 </div>
 </div>
 <script>
-const KEY_NAMES=['cli-proxy-auth','managementKey','management_key','management-key'];
+const KEY_NAMES=['cli-proxy-auth','cpa-auth','cpa-management-key','managementKey','management_key','management-key','secret-key','apiKey'];
+function extractFromObj(o){
+  if(!o||typeof o!=='object') return '';
+  for(const k of ['managementKey','management_key','secretKey','secret_key','key','token','secret']){
+    if(typeof o[k]==='string'&&o[k].trim()) return o[k].trim();
+  }
+  if(o.state&&typeof o.state==='object') return extractFromObj(o.state);
+  return '';
+}
 function getKey(){
   for(const n of KEY_NAMES){
     const v=localStorage.getItem(n)||sessionStorage.getItem(n);
     if(!v) continue;
-    try{const o=JSON.parse(v);for(const k of ['managementKey','management_key','key','token','secret']) if(o&&o[k]) return String(o[k]);}catch(e){}
-    if(v.length<200) return v;
+    try{const hit=extractFromObj(JSON.parse(v));if(hit) return hit;}catch(e){}
+    if(v.length<200&&!v.startsWith('{')) return v;
+  }
+  for(const st of [localStorage,sessionStorage]){
+    for(let i=0;i<st.length;i++){
+      const k=st.key(i)||'';
+      if(!/auth|key|cpa|proxy/i.test(k)) continue;
+      const v=st.getItem(k);
+      if(!v) continue;
+      try{const hit=extractFromObj(JSON.parse(v));if(hit) return hit;}catch(e){}
+    }
   }
   return '';
 }
+function toggleKeyVis(btn){const el=document.getElementById('mgmtKey');const show=el.type==='password';el.type=show?'text':'password';btn.textContent=show?'隐藏':'显示';}
+function fmtTime(s){if(!s) return '';const d=new Date(s);return isNaN(d.getTime())?String(s):d.toLocaleString();}
 function saveKey(){const v=document.getElementById('mgmtKey').value.trim();if(v){sessionStorage.setItem('managementKey',v);document.getElementById('authBox').style.display='none';loadState();}}
 async function api(path,opts={}){
   const key=getKey();
@@ -506,7 +549,7 @@ async function loadState(){
       box.innerHTML=accts.map(a=>{
         const wins=(a.windows||[]).map(w=>{
           const pct=w.budget>0?Math.max(0,Math.min(100,100-(w.used/w.budget)*100)):100;
-          return '<div style="margin-top:8px"><div class="row" style="justify-content:space-between"><span class="muted">'+esc(w.name)+' · 已用 '+Number(w.used||0).toFixed(2)+' / '+Number(w.budget||0).toFixed(2)+(w.reset_at?' · 重置 '+esc(w.reset_at):'')+'</span><span class="muted">剩余 '+pct.toFixed(1)+'%</span></div><div class="bar"><i style="width:'+pct+'%"></i></div></div>';
+          return '<div style="margin-top:8px"><div class="row" style="justify-content:space-between"><span class="muted">'+esc(w.name)+' · 已用 '+Number(w.used||0).toFixed(2)+' / '+Number(w.budget||0).toFixed(2)+(w.reset_at?' · 重置 '+esc(fmtTime(w.reset_at)):'')+'</span><span class="muted">剩余 '+pct.toFixed(1)+'%</span></div><div class="bar"><i style="width:'+pct+'%"></i></div></div>';
         }).join('');
         const credTag=a.credits!=null?' <span class="badge" style="color:#34d399">积分: '+esc(a.credits)+'</span>':'';
         return '<div class="acct"><div class="row" style="justify-content:space-between"><div><b>'+esc(a.name)+'</b> <span class="badge">'+esc(a.plan)+'</span>'+credTag+' <span class="badge">device: '+esc(a.deviceId||'—')+'</span>'+(a.disabled?' <span class="badge" style="color:#f87171">已停用</span>':'')+'</div><span class="muted">'+esc(a.id)+'</span></div>'+(a.error?'<div class="muted" style="color:#f87171;margin-top:6px">错误：'+esc(a.error)+'</div>':wins)+'</div>';

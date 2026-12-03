@@ -107,7 +107,13 @@ func (p *Plugin) doRelayCall(cleanModel string, chatPayload []byte, wantStream b
 		if errTicket != nil {
 			return "", nil, pluginabi.NewError("auth_error", "Mirasim 设备票据获取失败: "+errTicket.Error(), http.StatusUnauthorized)
 		}
-		sigHeaders, errSig := signRelayHeaders(ticket.Device, http.MethodPost, upstreamPath, ticket.Token, cfg.ClientVersion, nil, upstreamBody)
+		agent := "claude"
+		ua := "claude-cli/2.1.76 (external, cli)"
+		if wire == "responses" {
+			agent = "codex"
+			ua = "codex_cli_rs/0.114.0"
+		}
+		sigHeaders, errSig := signAndSealModelHeaders(ticket.Device, http.MethodPost, upstreamPath, ticket.Token, cfg.ClientVersion, ticket.SessionID, agent, upstreamBody)
 		if errSig != nil {
 			return "", nil, pluginabi.NewError("sign_error", "Mirasim 请求签名失败: "+errSig.Error(), http.StatusInternalServerError)
 		}
@@ -123,6 +129,7 @@ func (p *Plugin) doRelayCall(cleanModel string, chatPayload []byte, wantStream b
 		req.Header.Set("Authorization", "Bearer "+ticket.Token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("User-Agent", ua)
 		if wire == "anthropic" {
 			req.Header.Set("anthropic-version", "2023-06-01")
 		}

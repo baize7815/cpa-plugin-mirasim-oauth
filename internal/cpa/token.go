@@ -210,6 +210,7 @@ func (c *credential) cacheKey() string {
 type relayTicket struct {
 	Token       string
 	Device      *deviceIdentity
+	SessionID   string
 	ExpiresAt   time.Time
 	Unsupported bool
 }
@@ -270,6 +271,7 @@ func mintRelayTicket(cred *credential, clientVersion string) (*relayTicket, erro
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+cred.token)
+		req.Header.Set("User-Agent", hostUserAgent(clientVersion))
 		for k, v := range sigHeaders {
 			req.Header.Set(k, v)
 		}
@@ -285,6 +287,7 @@ func mintRelayTicket(cred *credential, clientVersion string) (*relayTicket, erro
 			return &relayTicket{
 				Token:       cred.token,
 				Device:      cred.device,
+				SessionID:   newUUID(),
 				ExpiresAt:   time.Now().Add(3 * time.Minute),
 				Unsupported: true,
 			}, nil
@@ -322,6 +325,7 @@ func mintRelayTicket(cred *credential, clientVersion string) (*relayTicket, erro
 		return &relayTicket{
 			Token:     out.Ticket,
 			Device:    cred.device,
+			SessionID: newUUID(),
 			ExpiresAt: exp,
 		}, nil
 	}
@@ -336,6 +340,7 @@ func refreshIssuerToken(authBaseURL, refreshToken string) (accessToken, newRefre
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", hostUserAgent(defaultClientVer))
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", "", err

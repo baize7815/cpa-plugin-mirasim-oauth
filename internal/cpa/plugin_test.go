@@ -3,12 +3,14 @@ package cpa
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/baize7815/cpa-plugin-mirasim-oauth/internal/pluginabi"
 	"github.com/baize7815/cpa-plugin-mirasim-oauth/internal/pluginapi"
 )
 
@@ -149,5 +151,72 @@ func TestCloudOAuthCallbackFileAndParse(t *testing.T) {
 	out := rawOut.(pluginapi.AuthParseResponse)
 	if !out.Handled || out.Auth.ID != "mirasim-demo" || out.Auth.Provider != ProviderID {
 		t.Fatalf("unexpected parse response: %+v", out)
+	}
+}
+
+func TestMirasimSealGoldenVector(t *testing.T) {
+	pubBytes, err := base64.StdEncoding.DecodeString(defaultRelaySealPubKeyB64)
+	if err != nil {
+		t.Fatalf("decode pubkey: %v", err)
+	}
+	ephPriv := bytes.Repeat([]byte{7}, 32)
+	nonce := bytes.Repeat([]byte{3}, 12)
+	plaintext := []byte(`{"test":"hello"}`)
+	aad := []byte("mrs-seal-v1\nPOST\n/v1/messages")
+
+	sealed, err := sealMirasimWithKeys(pubBytes, ephPriv, nonce, plaintext, aad)
+	if err != nil {
+		t.Fatalf("sealMirasimWithKeys: %v", err)
+	}
+	gotHex := hex.EncodeToString(sealed)
+	const wantHex = "13be4feaeaf204c7fd3358fc9c00721881d174278128227ec674f37f7fe97b6d03030303030303030303030366dd76516151bcdb7e349ac5177c51617f8cfc174006b146380c6a6ca1d078d8"
+	if gotHex != wantHex {
+		t.Fatalf("mrs-seal-v1 golden mismatch:\ngot:  %s\nwant: %s", gotHex, wantHex)
+	}
+
+	dev, err := generateDeviceIdentity()
+	if err != nil {
+		t.Fatalf("generateDeviceIdentity: %v", err)
+	}
+	hdrs, err := signAndSealModelHeaders(dev, "POST", "/v1/messages", "ticket_123", "0.0.857", "sess_1", "claude", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("signAndSealModelHeaders: %v", err)
+	}
+	if hdrs[hdrMirasimEnc] == "" || hdrs[hdrMirasimClient] != "0.0.857" {
+		t.Fatalf("expected x-mirasim-enc and x-mirasim-client, got: %+v", hdrs)
+	}
+	if _, leaked := hdrs[hdrMirasimSig]; leaked {
+		t.Fatalf("unsealed x-mirasim-sig must not remain in headers: %+v", hdrs)
+	}
+}
+
+func TestLimitsNumericResetAtAndHostAuthList(t *testing.T) {
+	rawLimits := []byte(`{"paid":true,"degraded":false,"windows":[{"name":"5h","budget":100,"used":12.5,"reset_at":1764800000,"model_scoped":false},{"name":"30d","budget":500,"used":50,"reset_at":"2026-12-31T00:00:00Z","model_scoped":false}]}`)
+	var parsed limitsResponse
+	if err := json.Unmarshal(rawLimits, &parsed); err != nil {
+		t.Fatalf("unmarshal limitsResponse with numeric reset_at failed: %v", err)
+	}
+	if len(parsed.Windows) != 2 || parsed.Windows[0].ResetAt != "2025-12-03T22:13:20Z" || parsed.Windows[1].ResetAt != "2026-12-31T00:00:00Z" {
+		t.Fatalf("unexpected parsed windows: %+v", parsed.Windows)
+	}
+
+	p := NewPlugin(func(method string, payload []byte) ([]byte, error) {
+		switch method {
+		case pluginabi.MethodHostAuthList:
+			return []byte(`{"ok":true,"result":{"files":[{"auth_index":"idx_1","name":"mirasim-6ebca3d2.json","provider":"mirasim","type":"mirasim","disabled":false}]}}`), nil
+		case pluginabi.MethodHostAuthGet:
+			var req map[string]any
+			_ = json.Unmarshal(payload, &req)
+			if req["auth_index"] != "idx_1" {
+				t.Fatalf("expected auth_index=idx_1, got %+v", req)
+			}
+			return []byte(`{"ok":true,"result":{"auth_index":"idx_1","name":"mirasim-6ebca3d2.json","json":{"type":"mirasim","account_id":"mirasim-6ebca3d2","display_name":"Test User","token":"tok_abc"}}}`), nil
+		default:
+			return []byte(`{"ok":false}`), nil
+		}
+	})
+	docs := p.listStoredCredentials("cb_1")
+	if len(docs) != 1 || docs[0].AccountID != "mirasim-6ebca3d2" || docs[0].DisplayName != "Test User" {
+		t.Fatalf("unexpected listStoredCredentials result: %+v", docs)
 	}
 }
